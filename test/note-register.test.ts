@@ -24,40 +24,60 @@ import { registerNote } from "../src/note/register.js";
 import { writeNote } from "../src/note/note-file.js";
 
 type Handler = (event?: unknown, ctx?: unknown) => unknown | Promise<unknown>;
-type PiLike = Parameters<typeof registerNote>[0] & { handlers: Map<string, Handler> };
+type CommandHandler = (args: string, ctx: unknown) => unknown | Promise<unknown>;
+type PiLike = Parameters<typeof registerNote>[0] & {
+	handlers: Map<string, Handler>;
+	commands: Map<string, CommandHandler>;
+};
 
 function makePi() {
 	const handlers = new Map<string, Handler>();
+	const commands = new Map<string, CommandHandler>();
 	return {
 		on: vi.fn((event: string, handler: Handler) => {
 			handlers.set(event, handler);
 		}),
 		sendMessage: vi.fn(),
-		registerCommand: vi.fn(),
+		registerCommand: vi.fn((name: string, spec: { handler: CommandHandler }) => {
+			commands.set(name, spec.handler);
+		}),
 		getThinkingLevel: vi.fn().mockReturnValue(0),
 		handlers,
+		commands,
 	} as unknown as PiLike;
+}
+
+function makeCommandCtx() {
+	return {
+		cwd: process.cwd(),
+		ui: { notify: vi.fn() },
+	};
 }
 
 describe("before_agent_start display gating", () => {
 	let tmp: string;
 	let notePath: string;
 	let prevEnv: string | undefined;
+	let prevChatEnv: string | undefined;
 
 	beforeEach(() => {
 		tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-posh-git-"));
 		notePath = path.join(tmp, "note.md");
 		writeNote(notePath, "hello");
 		prevEnv = process.env.PI_POSH_GIT_NOTE_PATH;
+		prevChatEnv = process.env.PI_POSH_GIT_NOTE_CHAT;
 		// Force override resolution so the note lives in the temp dir. No
 		// session_start is fired, so no real fs.watch is registered — the gating
 		// logic under test lives entirely in before_agent_start.
 		process.env.PI_POSH_GIT_NOTE_PATH = notePath;
+		delete process.env.PI_POSH_GIT_NOTE_CHAT;
 	});
 
 	afterEach(() => {
 		if (prevEnv === undefined) delete process.env.PI_POSH_GIT_NOTE_PATH;
 		else process.env.PI_POSH_GIT_NOTE_PATH = prevEnv;
+		if (prevChatEnv === undefined) delete process.env.PI_POSH_GIT_NOTE_CHAT;
+		else process.env.PI_POSH_GIT_NOTE_CHAT = prevChatEnv;
 		fs.rmSync(tmp, { recursive: true, force: true });
 	});
 
@@ -83,5 +103,67 @@ describe("before_agent_start display gating", () => {
 		writeNote(notePath, "world");
 		const r3 = (await beforeAgentStart()) as { message: { display: boolean } };
 		expect(r3.message.display).toBe(true);
+	});
+
+	it("hides the bubble when PI_POSH_GIT_NOTE_CHAT=0 but still attaches the note", async () => {
+		process.env.PI_POSH_GIT_NOTE_CHAT = "0";
+		const pi = makePi();
+		registerNote(pi);
+
+		const beforeAgentStart = pi.handlers.get("before_agent_start")!;
+		const r1 = (await beforeAgentStart()) as {
+			message: { display: boolean; customType: string; content: string };
+		};
+		expect(r1.message.display).toBe(false);
+		expect(r1.message.customType).toBe("pi-posh-git-note");
+		expect(r1.message.content).toContain("hello");
+
+		writeNote(notePath, "world");
+		const r2 = (await beforeAgentStart()) as { message: { display: boolean; content: string } };
+		expect(r2.message.display).toBe(false);
+		expect(r2.message.content).toContain("world");
+	});
+
+	it("toggles in-chat notes with /note chat on|off", async () => {
+		const pi = makePi();
+		registerNote(pi);
+		const noteCmd = pi.commands.get("note")!;
+		const beforeAgentStart = pi.handlers.get("before_agent_start")!;
+		const ctx = makeCommandCtx();
+
+		await noteCmd("chat off", ctx);
+		const hidden = (await beforeAgentStart()) as { message: { display: boolean; content: string } };
+		expect(hidden.message.display).toBe(false);
+		expect(hidden.message.content).toContain("hello");
+
+		await noteCmd("chat on", ctx);
+		expect(pi.sendMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				customType: "pi-posh-git-note",
+				display: true,
+			}),
+			expect.anything(),
+		);
+
+		writeNote(notePath, "after-on");
+		const shown = (await beforeAgentStart()) as { message: { display: boolean } };
+		expect(shown.message.display).toBe(true);
+	});
+
+	it("sends hidden injects from /note set when in-chat notes are off", async () => {
+		process.env.PI_POSH_GIT_NOTE_CHAT = "0";
+		const pi = makePi();
+		registerNote(pi);
+		const noteCmd = pi.commands.get("note")!;
+
+		await noteCmd("set hidden-body", makeCommandCtx());
+		expect(pi.sendMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				customType: "pi-posh-git-note",
+				display: false,
+				content: expect.stringContaining("hidden-body"),
+			}),
+			expect.anything(),
+		);
 	});
 });

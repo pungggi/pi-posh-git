@@ -42,6 +42,8 @@ import {
 
 interface NoteSettings {
 	gitEnabled: boolean;
+	/** Show the note as a chat bubble. Default true. Context injection is independent. */
+	chatEnabled: boolean;
 	/** Wake the agent when the note file changes. Default false (silent). */
 	triggerTurnOnUpdate: boolean;
 }
@@ -49,6 +51,7 @@ interface NoteSettings {
 function loadNoteSettings(env: NodeJS.ProcessEnv = process.env): NoteSettings {
 	return {
 		gitEnabled: env.PI_POSH_GIT_NOTE_GIT !== "0",
+		chatEnabled: env.PI_POSH_GIT_NOTE_CHAT !== "0",
 		triggerTurnOnUpdate: env.PI_POSH_GIT_NOTE_TRIGGER_TURN === "1",
 	};
 }
@@ -146,12 +149,13 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 		}
 		state.lastSentSignature = payload.signature;
 
+		const display = state.settings.chatEnabled;
 		if (opts.triggerTurn) {
 			pi.sendMessage(
 				{
 					customType: CUSTOM_TYPE,
 					content: payload.content,
-					display: true,
+					display,
 					details: payload.details,
 				},
 				{ deliverAs: "steer", triggerTurn: true },
@@ -161,7 +165,7 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 				{
 					customType: CUSTOM_TYPE,
 					content: payload.content,
-					display: true,
+					display,
 					details: payload.details,
 				},
 				{ deliverAs: "nextTurn" },
@@ -304,11 +308,12 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 
 		// The note must attach to the LLM context every turn, but it should only
 		// render a visible bubble when something actually changed (note body,
-		// git status, or resolved path). `display` gates the bubble; the message
-		// reaches the model either way. We compare the timestamp-independent
-		// signature — shared with injectViaSend — so fs.watch-driven and
-		// turn-driven updates dedup against the same key and the note stops
-		// re-appearing every turn when nothing changed.
+		// git status, or resolved path) and in-chat notes are enabled.
+		// `display` gates the bubble; the message reaches the model either way.
+		// We compare the timestamp-independent signature — shared with
+		// injectViaSend — so fs.watch-driven and turn-driven updates dedup
+		// against the same key and the note stops re-appearing every turn
+		// when nothing changed.
 		const changed = state.lastSentSignature !== payload.signature;
 		if (changed) {
 			state.lastSentSignature = payload.signature;
@@ -318,7 +323,7 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 			message: {
 				customType: CUSTOM_TYPE,
 				content: payload.content,
-				display: changed,
+				display: state.settings.chatEnabled && changed,
 				details: payload.details,
 			},
 		};
@@ -492,10 +497,33 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 				break;
 			}
 
+			case "chat": {
+				const mode = rest.trim().toLowerCase();
+				if (mode === "on") {
+					state.settings.chatEnabled = true;
+					const payload = await refresh({ cwd: ctx.cwd });
+					state.lastSentSignature = null;
+					injectViaSend(payload);
+					ctx.ui.notify("[pi-posh-git] in-chat notes ON", "info");
+				} else if (mode === "off") {
+					state.settings.chatEnabled = false;
+					ctx.ui.notify(
+						"[pi-posh-git] in-chat notes OFF (still fed to the agent; /note show to print)",
+						"info",
+					);
+				} else {
+					ctx.ui.notify(
+						`[pi-posh-git] in-chat notes: ${state.settings.chatEnabled ? "ON" : "OFF"} (use /note chat on|off)`,
+						"info",
+					);
+				}
+				break;
+			}
+
 			default: {
 				ctx.ui.notify(
 					`[pi-posh-git] Unknown note subcommand: ${sub}\n` +
-						"Available: show, set, append, clear, edit, path, reload, git",
+						"Available: show, set, append, clear, edit, path, reload, git, chat",
 					"warning",
 				);
 			}
@@ -503,7 +531,7 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 	}
 
 	pi.registerCommand("note", {
-		description: "note: show | set <text> | append <text> | clear | edit | path | reload | git on|off",
+		description: "note: show | set <text> | append <text> | clear | edit | path | reload | git on|off | chat on|off",
 		handler: async (args, ctx) => {
 			await handleCommand(args, ctx);
 		},

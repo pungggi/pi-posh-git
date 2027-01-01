@@ -71,7 +71,7 @@ The git line mirrors posh-git's symbols (`≡ ↑ ↓ × | ! ~`) so it stays rec
 |-------|--------|
 | Session start | Read note + git → inject (`nextTurn`, no wake) |
 | Note file change | Re-read → inject with new timestamp (silent by default) |
-| Every agent turn | Attach current payload via `before_agent_start` (bubble only when note/git/path changed) |
+| Every agent turn | Attach current payload via `before_agent_start` (bubble only when note/git/path changed, and in-chat notes are on) |
 | After tools / turn end | Refresh git quietly (picked up on next turn) |
 | Context build | Drop all but the newest `pi-posh-git-note` message |
 
@@ -87,6 +87,7 @@ The git line mirrors posh-git's symbols (`≡ ↑ ↓ × | ! ~`) so it stays rec
 | `/note path` | Show active / project / global paths |
 | `/note reload` | Force re-read + inject |
 | `/note git on\|off` | Toggle the git block (session-local) |
+| `/note chat on\|off` | Toggle the in-chat note bubble (session-local). The note is still fed to the agent. |
 
 ### Note file locations (first match wins)
 
@@ -104,6 +105,7 @@ The git line mirrors posh-git's symbols (`≡ ↑ ↓ × | ! ~`) so it stays rec
 |----------|---------|-------------|
 | `PI_POSH_GIT_NOTE_PATH` | *(unset)* | Force a specific note file |
 | `PI_POSH_GIT_NOTE_GIT` | `1` | Set `0` to disable the git block |
+| `PI_POSH_GIT_NOTE_CHAT` | `1` | Set `0` to hide in-chat note bubbles (the note is still fed to the agent) |
 | `PI_POSH_GIT_NOTE_TRIGGER_TURN` | `0` | Set `1` to wake the agent when the note file changes |
 | `PI_POSH_GIT_NOTE_EDITOR` | `$EDITOR` / `$VISUAL` | Editor for `/note edit` |
 
