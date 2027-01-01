@@ -66,6 +66,12 @@ interface RuntimeState {
 	refreshTimer: ReturnType<typeof setTimeout> | null;
 	gitTimer: ReturnType<typeof setTimeout> | null;
 	lastSentSignature: string | null;
+	/**
+	 * A note was queued for the next turn while in-chat notes were on.
+	 * Visibility is decided in before_agent_start so `/note chat off` can
+	 * still hide a bubble that was queued with the previous setting.
+	 */
+	pendingVisible: boolean;
 }
 
 /**
@@ -109,6 +115,7 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 		refreshTimer: null,
 		gitTimer: null,
 		lastSentSignature: null,
+		pendingVisible: false,
 	};
 
 	async function refresh(opts: { cwd?: string } = {}): Promise<BuiltPayload> {
@@ -148,14 +155,19 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 			return;
 		}
 		state.lastSentSignature = payload.signature;
+		// Queue hidden: nextTurn holds this message until the next prompt, so a
+		// later `/note chat off` would otherwise still surface a display:true bubble.
+		// before_agent_start decides whether the turn's note is visible.
+		if (state.settings.chatEnabled) {
+			state.pendingVisible = true;
+		}
 
-		const display = state.settings.chatEnabled;
 		if (opts.triggerTurn) {
 			pi.sendMessage(
 				{
 					customType: CUSTOM_TYPE,
 					content: payload.content,
-					display,
+					display: false,
 					details: payload.details,
 				},
 				{ deliverAs: "steer", triggerTurn: true },
@@ -165,7 +177,7 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 				{
 					customType: CUSTOM_TYPE,
 					content: payload.content,
-					display,
+					display: false,
 					details: payload.details,
 				},
 				{ deliverAs: "nextTurn" },
@@ -292,6 +304,7 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 		invalidateGitCache(); // drop the shared git cache between sessions
 		state.payload = null;
 		state.lastSentSignature = null;
+		state.pendingVisible = false;
 	});
 
 	pi.on("before_agent_start", async () => {
@@ -319,11 +332,15 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 			state.lastSentSignature = payload.signature;
 		}
 
+		const display =
+			state.settings.chatEnabled && (changed || state.pendingVisible);
+		state.pendingVisible = false;
+
 		return {
 			message: {
 				customType: CUSTOM_TYPE,
 				content: payload.content,
-				display: state.settings.chatEnabled && changed,
+				display,
 				details: payload.details,
 			},
 		};
@@ -507,6 +524,7 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 					ctx.ui.notify("[pi-posh-git] in-chat notes ON", "info");
 				} else if (mode === "off") {
 					state.settings.chatEnabled = false;
+					state.pendingVisible = false;
 					ctx.ui.notify(
 						"[pi-posh-git] in-chat notes OFF (still fed to the agent; /note show to print)",
 						"info",

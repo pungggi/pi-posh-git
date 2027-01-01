@@ -140,12 +140,46 @@ describe("before_agent_start display gating", () => {
 		expect(pi.sendMessage).toHaveBeenCalledWith(
 			expect.objectContaining({
 				customType: "pi-posh-git-note",
-				display: true,
+				display: false,
 			}),
 			expect.anything(),
 		);
 
-		writeNote(notePath, "after-on");
+		const shown = (await beforeAgentStart()) as { message: { display: boolean } };
+		expect(shown.message.display).toBe(true);
+	});
+
+	it("hides a note queued before /note chat off", async () => {
+		const pi = makePi();
+		registerNote(pi);
+		const noteCmd = pi.commands.get("note")!;
+		const beforeAgentStart = pi.handlers.get("before_agent_start")!;
+
+		await noteCmd("set queued-body", makeCommandCtx());
+		expect(pi.sendMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				customType: "pi-posh-git-note",
+				display: false,
+				content: expect.stringContaining("queued-body"),
+			}),
+			expect.anything(),
+		);
+
+		await noteCmd("chat off", makeCommandCtx());
+		const hidden = (await beforeAgentStart()) as {
+			message: { display: boolean; content: string };
+		};
+		expect(hidden.message.display).toBe(false);
+		expect(hidden.message.content).toContain("queued-body");
+	});
+
+	it("shows a queued note on the next turn when chat stays on", async () => {
+		const pi = makePi();
+		registerNote(pi);
+		const noteCmd = pi.commands.get("note")!;
+		const beforeAgentStart = pi.handlers.get("before_agent_start")!;
+
+		await noteCmd("set queued-body", makeCommandCtx());
 		const shown = (await beforeAgentStart()) as { message: { display: boolean } };
 		expect(shown.message.display).toBe(true);
 	});
