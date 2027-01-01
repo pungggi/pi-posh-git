@@ -155,24 +155,27 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 			return;
 		}
 		state.lastSentSignature = payload.signature;
-		// Queue hidden: nextTurn holds this message until the next prompt, so a
-		// later `/note chat off` would otherwise still surface a display:true bubble.
-		// before_agent_start decides whether the turn's note is visible.
-		if (state.settings.chatEnabled) {
-			state.pendingVisible = true;
-		}
 
 		if (opts.triggerTurn) {
+			// Steer/wake messages are shown from this send: a steered update during
+			// an active run does not re-enter before_agent_start, and older pi
+			// versions skipped that hook for idle wakes. Do not defer visibility.
 			pi.sendMessage(
 				{
 					customType: CUSTOM_TYPE,
 					content: payload.content,
-					display: false,
+					display: state.settings.chatEnabled,
 					details: payload.details,
 				},
 				{ deliverAs: "steer", triggerTurn: true },
 			);
 		} else {
+			// Queue hidden: nextTurn holds this message until the next prompt, so a
+			// later `/note chat off` would otherwise still surface a display:true
+			// bubble. before_agent_start decides whether the turn's note is visible.
+			if (state.settings.chatEnabled) {
+				state.pendingVisible = true;
+			}
 			pi.sendMessage(
 				{
 					customType: CUSTOM_TYPE,

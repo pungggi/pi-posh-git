@@ -59,6 +59,7 @@ describe("before_agent_start display gating", () => {
 	let notePath: string;
 	let prevEnv: string | undefined;
 	let prevChatEnv: string | undefined;
+	let prevTriggerEnv: string | undefined;
 
 	beforeEach(() => {
 		tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-posh-git-"));
@@ -66,11 +67,13 @@ describe("before_agent_start display gating", () => {
 		writeNote(notePath, "hello");
 		prevEnv = process.env.PI_POSH_GIT_NOTE_PATH;
 		prevChatEnv = process.env.PI_POSH_GIT_NOTE_CHAT;
+		prevTriggerEnv = process.env.PI_POSH_GIT_NOTE_TRIGGER_TURN;
 		// Force override resolution so the note lives in the temp dir. No
 		// session_start is fired, so no real fs.watch is registered — the gating
 		// logic under test lives entirely in before_agent_start.
 		process.env.PI_POSH_GIT_NOTE_PATH = notePath;
 		delete process.env.PI_POSH_GIT_NOTE_CHAT;
+		delete process.env.PI_POSH_GIT_NOTE_TRIGGER_TURN;
 	});
 
 	afterEach(() => {
@@ -78,6 +81,8 @@ describe("before_agent_start display gating", () => {
 		else process.env.PI_POSH_GIT_NOTE_PATH = prevEnv;
 		if (prevChatEnv === undefined) delete process.env.PI_POSH_GIT_NOTE_CHAT;
 		else process.env.PI_POSH_GIT_NOTE_CHAT = prevChatEnv;
+		if (prevTriggerEnv === undefined) delete process.env.PI_POSH_GIT_NOTE_TRIGGER_TURN;
+		else process.env.PI_POSH_GIT_NOTE_TRIGGER_TURN = prevTriggerEnv;
 		fs.rmSync(tmp, { recursive: true, force: true });
 	});
 
@@ -182,6 +187,63 @@ describe("before_agent_start display gating", () => {
 		await noteCmd("set queued-body", makeCommandCtx());
 		const shown = (await beforeAgentStart()) as { message: { display: boolean } };
 		expect(shown.message.display).toBe(true);
+	});
+
+	it("shows wake-on-change injects immediately when chat is on", async () => {
+		process.env.PI_POSH_GIT_NOTE_TRIGGER_TURN = "1";
+		const pi = makePi();
+		registerNote(pi);
+		const sessionStart = pi.handlers.get("session_start")!;
+		const sessionShutdown = pi.handlers.get("session_shutdown")!;
+		await sessionStart(
+			{},
+			{ cwd: tmp, hasUI: false, ui: { notify: vi.fn() } },
+		);
+
+		try {
+			writeNote(notePath, "wake-body");
+			await vi.waitFor(() => {
+				expect(pi.sendMessage).toHaveBeenCalledWith(
+					expect.objectContaining({
+						customType: "pi-posh-git-note",
+						display: true,
+						content: expect.stringContaining("wake-body"),
+					}),
+					expect.objectContaining({ deliverAs: "steer", triggerTurn: true }),
+				);
+			});
+		} finally {
+			await sessionShutdown();
+		}
+	});
+
+	it("hides wake-on-change injects when in-chat notes are off", async () => {
+		process.env.PI_POSH_GIT_NOTE_TRIGGER_TURN = "1";
+		process.env.PI_POSH_GIT_NOTE_CHAT = "0";
+		const pi = makePi();
+		registerNote(pi);
+		const sessionStart = pi.handlers.get("session_start")!;
+		const sessionShutdown = pi.handlers.get("session_shutdown")!;
+		await sessionStart(
+			{},
+			{ cwd: tmp, hasUI: false, ui: { notify: vi.fn() } },
+		);
+
+		try {
+			writeNote(notePath, "wake-hidden");
+			await vi.waitFor(() => {
+				expect(pi.sendMessage).toHaveBeenCalledWith(
+					expect.objectContaining({
+						customType: "pi-posh-git-note",
+						display: false,
+						content: expect.stringContaining("wake-hidden"),
+					}),
+					expect.objectContaining({ deliverAs: "steer", triggerTurn: true }),
+				);
+			});
+		} finally {
+			await sessionShutdown();
+		}
 	});
 
 	it("sends hidden injects from /note set when in-chat notes are off", async () => {
