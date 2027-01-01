@@ -212,6 +212,47 @@ describe("before_agent_start display gating", () => {
 					expect.objectContaining({ deliverAs: "steer", triggerTurn: true }),
 				);
 			});
+
+			const beforeAgentStart = pi.handlers.get("before_agent_start")!;
+			const afterWake = (await beforeAgentStart()) as { message: { display: boolean } };
+			expect(afterWake.message.display).toBe(false);
+		} finally {
+			await sessionShutdown();
+		}
+	});
+
+	it("does not re-show a wake inject after an earlier queued note", async () => {
+		process.env.PI_POSH_GIT_NOTE_TRIGGER_TURN = "1";
+		const pi = makePi();
+		registerNote(pi);
+		const sessionStart = pi.handlers.get("session_start")!;
+		const sessionShutdown = pi.handlers.get("session_shutdown")!;
+		const noteCmd = pi.commands.get("note")!;
+		await sessionStart(
+			{},
+			{ cwd: tmp, hasUI: false, ui: { notify: vi.fn() } },
+		);
+
+		try {
+			await noteCmd("set queued-body", makeCommandCtx());
+			writeNote(notePath, "wake-after-queue");
+			await vi.waitFor(() => {
+				expect(pi.sendMessage).toHaveBeenCalledWith(
+					expect.objectContaining({
+						customType: "pi-posh-git-note",
+						display: true,
+						content: expect.stringContaining("wake-after-queue"),
+					}),
+					expect.objectContaining({ deliverAs: "steer", triggerTurn: true }),
+				);
+			});
+
+			const beforeAgentStart = pi.handlers.get("before_agent_start")!;
+			const afterWake = (await beforeAgentStart()) as {
+				message: { display: boolean; content: string };
+			};
+			expect(afterWake.message.display).toBe(false);
+			expect(afterWake.message.content).toContain("wake-after-queue");
 		} finally {
 			await sessionShutdown();
 		}

@@ -160,6 +160,9 @@ export function registerNote(pi: ExtensionAPI): NoteApi {
 			// Steer/wake messages are shown from this send: a steered update during
 			// an active run does not re-enter before_agent_start, and older pi
 			// versions skipped that hook for idle wakes. Do not defer visibility.
+			// Clear any earlier next-turn pending flag so the following turn does
+			// not paint the same note a second time.
+			state.pendingVisible = false;
 			pi.sendMessage(
 				{
 					customType: CUSTOM_TYPE,
