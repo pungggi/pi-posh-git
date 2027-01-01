@@ -8,4 +8,4 @@ This file ships in the npm tarball on purpose: pi ≥ 1.5.0 reads it after an up
 
 ### Added
 
-- Nothing yet — the first entry lands with the next release.
+- `/note chat on|off` and `PI_POSH_GIT_NOTE_CHAT=0` hide the in-chat note bubble. The note is still injected into agent context. `/note chat off` also hides a note that was already queued for the next turn. Wake-on-change injects still show immediately when chat notes are on, without a duplicate bubble on the following turn.
